@@ -62,7 +62,6 @@ input[type=range]{width:100%;accent-color:var(--blue)}
 .row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .empty{color:var(--muted);padding:26px;text-align:center;border:1px dashed var(--line);border-radius:14px;background:#fff}
 .note{font-size:13px;color:var(--muted);margin-top:22px;max-width:75ch}
-/* ===== Susunan Word F4 & PDF ===== */
 .lay{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;width:100%;max-width:720px;margin:0 auto;padding:14px;background:#f7f9fb;border:1px solid var(--line);border-radius:12px}
 .pagelabel{grid-column:1/-1;padding:12px;text-align:center;font-weight:800;font-size:17px;color:#fff;background:var(--blue);border-radius:8px;margin:4px 0}
 .slot{position:relative;aspect-ratio:3/2;min-height:90px;border:1px solid var(--line);border-radius:8px;display:flex;align-items:center;justify-content:center;background:#fff;cursor:grab;user-select:none;padding:4px}
@@ -152,7 +151,7 @@ input[type=range]{width:100%;accent-color:var(--blue)}
 <div id="ed" hidden role="dialog" aria-modal="true" aria-label="Atur posisi potong">
   <div class="edbox">
     <b>Atur posisi potong</b>
-    <p class="meta">Foto ditampilkan sesuai arah hasil sekarang (termasuk putaran yang sudah Anda lakukan). Geser kotak kuning ke KTP. Garis hijau "ATAS KTP" harus berada di bagian atas KTP; bila belum, putar dengan tombol di bawah.</p>
+    <p class="meta">Foto ditampilkan sesuai arah hasil sekarang (termasuk putaran yang sudah Anda lakukan). Geser kotak kuning ke KTP, lalu atur ukuran, sudut, atau putar bila perlu.</p>
     <canvas id="edCv"></canvas>
     <label><span class="fl">Ukuran kotak <b id="edSv">100%</b></span><input type="range" id="edSize" min="30" max="200" value="100"></label>
     <label><span class="fl">Sudut miring <b id="edAv">0°</b></span><input type="range" id="edAng" min="-45" max="45" step="0.5" value="0"></label>
@@ -172,8 +171,8 @@ input[type=range]{width:100%;accent-color:var(--blue)}
 <script>
 const MAX_OUT = 1600, MAX_PHOTOS = 50, WORD_SIDE = 1000;
 const $ = id => document.getElementById(id);
-const items = [];          // semua foto yang diunggah (1 foto = 1 KTP)
-const slots = [];          // susunan Word/PDF: item atau null (slot kosong)
+const items = [];
+const slots = [];
 let nextId = 1, busy = false, perPage = 8, dragIdx = null, tapIdx = null;
 
 const cfg = () => ({
@@ -200,7 +199,6 @@ function otsu(h, t) {
   return th;
 }
 
-/* Rapikan mask kisi: tutup celah kecil (closing) lalu isi lubang di dalam kartu */
 function cleanMask(fg, gw, gh, rad) {
   const n = gw * gh;
   const dil = (src) => {
@@ -230,7 +228,6 @@ function cleanMask(fg, gw, gh, rad) {
   let m = fg;
   for (let i = 0; i < rad; i++) m = dil(m);
   for (let i = 0; i < rad; i++) m = ero(m);
-  // isi lubang: sel kosong yang tidak terhubung ke tepi gambar menjadi bagian kartu
   const out = new Uint8Array(n), reach = new Uint8Array(n), st = [];
   const seed = (x, y) => { const k = y * gw + x; if (!m[k] && !reach[k]) { reach[k] = 1; st.push(k); } };
   for (let x = 0; x < gw; x++) { seed(x, 0); seed(x, gh - 1); }
@@ -244,7 +241,6 @@ function cleanMask(fg, gw, gh, rad) {
   return out;
 }
 
-/* Daftar semua komponen terhubung beserta nilai kemiripannya dengan KTP (persegi panjang, rasio 1,586, tidak menempel tepi) */
 function listComponents(fg, gw, gh, minFrac) {
   const lab = new Int32Array(gw * gh), stack = new Int32Array(gw * gh), comps = [];
   let id = 0;
@@ -262,25 +258,38 @@ function listComponents(fg, gw, gh, minFrac) {
     }
     const bw = x1 - x0 + 1, bh = y1 - y0 + 1, frac = (bw * bh) / (gw * gh);
     if (frac < minFrac) continue;
-    const fill = size / (bw * bh);
-    const ar = Math.max(bw, bh) / Math.min(bw, bh);
+    const px = [], py = [];
+    for (let yy = y0; yy <= y1; yy++) for (let xx = x0; xx <= x1; xx++) if (lab[yy * gw + xx] === id) { px.push(xx + 0.5); py.push(yy + 0.5); }
+    const np = px.length, stp = Math.max(1, Math.ceil(np / 4000));
+    let bestA = Infinity, rw = bw, rh = bh;
+    for (let deg = -45; deg < 45; deg += 3) {
+      const t = deg * Math.PI / 180, co = Math.cos(t), si = Math.sin(t);
+      let u0 = 1e9, u1 = -1e9, v0 = 1e9, v1 = -1e9;
+      for (let q = 0; q < np; q += stp) {
+        const u = px[q] * co + py[q] * si, v = -px[q] * si + py[q] * co;
+        if (u < u0) u0 = u; if (u > u1) u1 = u; if (v < v0) v0 = v; if (v > v1) v1 = v;
+      }
+      const a = (u1 - u0 + 1) * (v1 - v0 + 1);
+      if (a < bestA) { bestA = a; rw = u1 - u0 + 1; rh = v1 - v0 + 1; }
+    }
+    const fill = Math.min(1, size / bestA);
+    const ar = Math.max(rw, rh) / Math.min(rw, rh);
     const arPen = Math.exp(-2.5 * Math.abs(Math.log(ar / 1.586)));
     let touch = 0; if (x0 <= 0) touch++; if (y0 <= 0) touch++; if (x1 >= gw - 1) touch++; if (y1 >= gh - 1) touch++;
     const tPen = [1, 0.9, 0.6, 0.2, 0.06][touch];
     const base = fill * fill * arPen * tPen * (frac > 0.95 ? 0.3 : 1);
-    comps.push({ base, score: base * Math.min(1, frac / 0.2), size, id, x0, y0, x1, y1, frac });
+    comps.push({ base, score: base * Math.min(1, frac / 0.1), size, id, x0, y0, x1, y1, frac });
   }
   return { comps, lab };
 }
 
 function bestComponent(fg, gw, gh) {
-  const { comps, lab } = listComponents(fg, gw, gh, 0.08);
+  const { comps, lab } = listComponents(fg, gw, gh, 0.04);
   let best = null;
   comps.forEach(c => { if (!best || c.score > best.score) best = c; });
   return best ? { best, lab } : null;
 }
 
-/* Deteksi satu KTP dalam satu foto */
 function detect(img, sens, ratio, deskew) {
   const W = img.naturalWidth || img.width, H = img.naturalHeight || img.height;
   const sc = Math.min(1, 1000 / Math.max(W, H));
@@ -292,7 +301,6 @@ function detect(img, sens, ratio, deskew) {
   const N = w * h, cs = 6, gw = Math.ceil(w / cs), gh = Math.ceil(h / cs);
   const med = a => { const t = Uint8Array.from(a).sort(); return t[t.length >> 1]; };
 
-  /* --- Estimasi warna latar dengan dua cara: pita tepi dan empat sudut --- */
   const region = (test) => {
     const R = [], G = [], B = [];
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (test(x, y)) { const i = (y * w + x) * 4; R.push(d[i]); G.push(d[i + 1]); B.push(d[i + 2]); }
@@ -307,14 +315,23 @@ function detect(img, sens, ratio, deskew) {
   ];
   const bgCorner = [0, 1, 2].map(ch => { const v = corners.map(q => q[ch]).sort((a, b) => a - b); return (v[1] + v[2]) / 2; });
 
-  const colorMask = (bg) => {
+  const colorMask = (bg, chroma, cap) => {
     const hist = new Uint32Array(256), dist = new Uint8Array(N);
+    const c1 = bg[0] - bg[1], c2 = bg[2] - bg[1];
     for (let i = 0, p = 0; i < N; i++, p += 4) {
-      const dr = d[p] - bg[0], dg = d[p + 1] - bg[1], db = d[p + 2] - bg[2];
-      const v = Math.min(255, Math.round(Math.sqrt(dr * dr + dg * dg + db * db)));
+      let v;
+      if (chroma) {
+        const a = (d[p] - d[p + 1]) - c1, b = (d[p + 2] - d[p + 1]) - c2;
+        v = Math.sqrt(a * a + b * b);
+      } else {
+        const dr = d[p] - bg[0], dg = d[p + 1] - bg[1], db = d[p + 2] - bg[2];
+        v = Math.sqrt(dr * dr + dg * dg + db * db);
+      }
+      v = Math.min(255, Math.round(v));
       dist[i] = v; hist[v]++;
     }
-    const thr = Math.max(14, otsu(hist, N) * (1.3 - 0.06 * sens));
+    let thr = Math.max(chroma ? 18 : 14, otsu(hist, N) * (1.3 - 0.06 * sens));
+    if (cap) thr = Math.min(thr, cap);
     const cnt = new Uint16Array(gw * gh), tot = new Uint16Array(gw * gh);
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
       const k = ((y / cs) | 0) * gw + ((x / cs) | 0);
@@ -325,7 +342,6 @@ function detect(img, sens, ratio, deskew) {
     return fg;
   };
 
-  /* --- Mask tekstur: KTP penuh teks, foto, dan pola; meja polos tidak --- */
   const textureMask = () => {
     const gray = new Uint8Array(N);
     for (let i = 0, p = 0; i < N; i++, p += 4) gray[i] = (d[p] * 77 + d[p + 1] * 150 + d[p + 2] * 29) >> 8;
@@ -341,23 +357,20 @@ function detect(img, sens, ratio, deskew) {
     return fg;
   };
 
-  /* --- Rapikan tepi komponen: buang baris/kolom tipis (bayangan, jari), ubah ke piksel asli --- */
-  const refine = (cmp, lab) => {
+  const refine = (cmp, lab, tf) => {
+    const T = tf || 0.25;
     let { x0, y0, x1, y1 } = cmp; const id = cmp.id;
     const colN = x => { let n = 0; for (let y = y0; y <= y1; y++) if (lab[y * gw + x] === id) n++; return n; };
     const rowN = y => { let n = 0; for (let x = x0; x <= x1; x++) if (lab[y * gw + x] === id) n++; return n; };
-    while (x0 < x1 && colN(x0) < 0.25 * (y1 - y0 + 1)) x0++;
-    while (x1 > x0 && colN(x1) < 0.25 * (y1 - y0 + 1)) x1--;
-    while (y0 < y1 && rowN(y0) < 0.25 * (x1 - x0 + 1)) y0++;
-    while (y1 > y0 && rowN(y1) < 0.25 * (x1 - x0 + 1)) y1--;
+    while (x0 < x1 && colN(x0) < T * (y1 - y0 + 1)) x0++;
+    while (x1 > x0 && colN(x1) < T * (y1 - y0 + 1)) x1--;
+    while (y0 < y1 && rowN(y0) < T * (x1 - x0 + 1)) y0++;
+    while (y1 > y0 && rowN(y1) < T * (x1 - x0 + 1)) y1--;
     const bx = Math.max(0, x0 * cs / sc), by = Math.max(0, y0 * cs / sc);
     return { x: bx, y: by, w: Math.min(W, (x1 + 1) * cs / sc) - bx, h: Math.min(H, (y1 + 1) * cs / sc) - by };
   };
 
-  /* --- Persegi panjang terkecil (boleh miring) yang membungkus KTP ---
-     lim = kotak hasil refine (piksel asli). Sel di luar kotak ini (ekor bayangan, jari) diabaikan
-     supaya tidak membelokkan sudut. */
-  const minRect = (cmp, lab, lim) => {
+  const minRect = (cmp, lab, lim, tForce) => {
     const id = cmp.id, pts = [];
     for (let y = cmp.y0; y <= cmp.y1; y++) for (let x = cmp.x0; x <= cmp.x1; x++) {
       if (lab[y * gw + x] !== id) continue;
@@ -376,22 +389,68 @@ function detect(img, sens, ratio, deskew) {
       }
       return { u0, u1, v0, v1, a: (u1 - u0) * (v1 - v0) };
     };
+    const extTrim = t => {
+      const co = Math.cos(t), si = Math.sin(t), us = [], vs = [];
+      for (let i = 0; i < pts.length; i += 2) { us.push(pts[i] * co + pts[i + 1] * si); vs.push(-pts[i] * si + pts[i + 1] * co); }
+      us.sort((a, b) => a - b); vs.sort((a, b) => a - b);
+      const lo = Math.floor(us.length * 0.002), hi = us.length - 1 - lo;
+      return { u0: us[lo], u1: us[hi], v0: vs[lo], v1: vs[hi], a: (us[hi] - us[lo]) * (vs[hi] - vs[lo]) };
+    };
     const D = Math.PI / 180, e0 = ext(0);
     let bt = 0, be = e0;
-    for (let deg = -45; deg <= 45; deg++) { const e = ext(deg * D); if (e.a < be.a - 1e-6) { be = e; bt = deg * D; } }
-    for (let f = -10; f <= 10; f++) { const t = bt + f * 0.1 * D, e = ext(t); if (e.a < be.a - 1e-6) { be = e; bt = t; } }
-    if (be.a > e0.a * 0.96 || Math.abs(bt) < 1.5 * D) return null;      // hampir lurus: tidak perlu diputar
+    if (tForce !== undefined) {
+      bt = tForce; be = extTrim(bt);
+    } else {
+      for (let deg = -45; deg <= 45; deg++) { const e = ext(deg * D); if (e.a < be.a - 1e-6) { be = e; bt = deg * D; } }
+      for (let f = -10; f <= 10; f++) { const t = bt + f * 0.1 * D, e = ext(t); if (e.a < be.a - 1e-6) { be = e; bt = t; } }
+      if (be.a > e0.a * 0.96 || Math.abs(bt) < 1.5 * D) return null;
+    }
     const rw = be.u1 - be.u0, rh = be.v1 - be.v0, ar = Math.max(rw, rh) / Math.min(rw, rh);
-    if (ar < 1.3 || ar > 1.9) return null;                              // bentuknya tidak mirip kartu
+    if (ar < 1.3 || ar > 1.9) return null;
     const uc = (be.u0 + be.u1) / 2, vc = (be.v0 + be.v1) / 2, co = Math.cos(bt), si = Math.sin(bt);
     return { cx: (uc * co - vc * si) / sc, cy: (uc * si + vc * co) / sc, w: rw / sc, h: rh / sc, ang: bt };
   };
 
-  const raws = [colorMask(bgCorner), colorMask(bgEdge), textureMask()];
+  /* Sudut kemiringan dengan profil proyeksi (tepi kuat di dalam KTP) */
+  const gradAngle = (cmp, lab) => {
+    const gray = new Uint8Array(N);
+    for (let i = 0, p = 0; i < N; i++, p += 4) gray[i] = (d[p] * 77 + d[p + 1] * 150 + d[p + 2] * 29) >> 8;
+    const X0 = Math.max(1, cmp.x0 * cs), X1 = Math.min(w - 2, (cmp.x1 + 1) * cs);
+    const Y0 = Math.max(1, cmp.y0 * cs), Y1 = Math.min(h - 2, (cmp.y1 + 1) * cs);
+    let ex = [], ey = [];
+    for (let y = Y0; y <= Y1; y++) for (let x = X0; x <= X1; x++) {
+      if (lab[((y / cs) | 0) * gw + ((x / cs) | 0)] !== cmp.id) continue;
+      const i = y * w + x, gx = gray[i + 1] - gray[i - 1], gy = gray[i + w] - gray[i - w];
+      if (gx * gx + gy * gy >= 1600) { ex.push(x); ey.push(y); }
+    }
+    if (ex.length < 200) return null;
+    const stp = Math.max(1, Math.ceil(ex.length / 30000));
+    const D = Math.PI / 180, NB = 2 * Math.max(w, h) + 4, off = Math.max(w, h) + 2;
+    const hv = new Float64Array(NB), hu = new Float64Array(NB);
+    const score = t => {
+      const co = Math.cos(t), si = Math.sin(t); hv.fill(0); hu.fill(0);
+      for (let q = 0; q < ex.length; q += stp) {
+        hv[Math.round(-ex[q] * si + ey[q] * co) + off]++;
+        hu[Math.round(ex[q] * co + ey[q] * si) + off]++;
+      }
+      let s = 0; for (let b = 0; b < NB; b++) s += hv[b] * hv[b] + hu[b] * hu[b];
+      return s;
+    };
+    let bt = 0, bs = -1, tot = 0, cnt = 0;
+    for (let deg = -45; deg < 45; deg += 1) { const s = score(deg * D); tot += s; cnt++; if (s > bs) { bs = s; bt = deg; } }
+    const base = tot / cnt;
+    let ft = bt, fs = bs;
+    for (let f = -10; f <= 10; f++) { const t = bt + f * 0.1, s = score(t * D); if (s > fs) { fs = s; ft = t; } }
+    if (fs < base * 1.1) return null;
+    return ft * D;
+  };
 
-  /* --- Coba tiap kandidat, ambil yang paling mirip KTP --- */
+  const bgMed = region(() => true);
+  const raws = [colorMask(bgCorner), colorMask(bgEdge), textureMask(),
+                colorMask(bgMed, true, 32), colorMask(bgMed, false, 70)];
+
   let pick = null;
-  [[raws[0], 2], [raws[1], 2], [raws[2], 5]].forEach(([raw, rad]) => {
+  [[raws[0], 2], [raws[1], 2], [raws[2], 5], [raws[3], 2], [raws[4], 2]].forEach(([raw, rad]) => {
     const r = bestComponent(cleanMask(raw, gw, gh, rad), gw, gh);
     if (r && (!pick || r.best.score > pick.best.score)) pick = r;
   });
@@ -402,20 +461,24 @@ function detect(img, sens, ratio, deskew) {
   if (pick && pick.best.score >= 0.12) {
     box = refine(pick.best, pick.lab);
     const frac = (box.w * box.h) / (W * H);
-    // KTP memenuhi hampir seluruh foto: berarti sudah terpotong, pakai utuh
     if (cardLike && frac >= 0.85) return { box: whole, ok: true, pass: true, ang: 0 };
-    ok = pick.best.score >= 0.3 && frac > 0.08 && frac < 0.96;
+    ok = pick.best.score >= 0.3 && frac > 0.04 && frac < 0.96;
     if (frac >= 0.96) { box = whole; ok = false; }
     else if (deskew) {
-      const rr = minRect(pick.best, pick.lab, box);
+      const lim = refine(pick.best, pick.lab, 0.04);
+      const ta = gradAngle(pick.best, pick.lab);
+      let rr = null;
+      if (ta !== null && Math.abs(ta) < 0.7 * Math.PI / 180) rr = null;
+      else {
+        if (ta !== null) rr = minRect(pick.best, pick.lab, lim, ta);
+        if (!rr) rr = minRect(pick.best, pick.lab, lim);
+      }
       if (rr) { box = { x: rr.cx - rr.w / 2, y: rr.cy - rr.h / 2, w: rr.w, h: rr.h }; ang = rr.ang; }
     }
   } else if (cardLike) {
-    // tidak ada latar yang bisa dipisahkan dan bentuk foto seperti KTP: anggap sudah terpotong
     return { box: whole, ok: false, pass: true, ang: 0 };
   }
-  if (!box || (box.w * box.h) / (W * H) <= 0.08) {
-    // Cadangan: potong tengah gambar dengan rasio yang dipilih
+  if (!box || (box.w * box.h) / (W * H) <= 0.04) {
     let bw = W * 0.9, bh = bw / ratio;
     if (bh > H * 0.9) { bh = H * 0.9; bw = bh * ratio; }
     box = { x: (W - bw) / 2, y: (H - bh) / 2, w: bw, h: bh }; ok = false; ang = 0;
@@ -437,7 +500,6 @@ function loadImg(file) {
 async function processItem(it) {
   const s = cfg(), img = await loadImg(it.file);
   try {
-    const W = img.naturalWidth, H = img.naturalHeight;
     if (!it.det) {
       const d = detect(img, s.sens, s.ratio, s.deskew);
       it.det = { box: d.box, ok: d.ok, ang: d.ang || 0, pass: !!d.pass };
@@ -451,11 +513,9 @@ async function processItem(it) {
       if (w / h < target) { const nw = h * target; x -= (nw - w) / 2; w = nw; }
       else { const nh = w / target; y -= (nh - h) / 2; h = nh; }
     }
-    const pp = (it.det.manual || pass) ? 0 : s.pad, px = w * pp, py = h * pp;   // foto yang sudah terpotong tidak diberi margin
+    const pp = (it.det.manual || pass) ? 0 : s.pad, px = w * pp, py = h * pp;
     x -= px; y -= py; w += 2 * px; h += 2 * py;
 
-    // Arah putar dasar: bila diatur manual di editor, pakai arah yang disimpan pasti (quarter);
-    // bila tidak, tentukan otomatis dari bentuk kotak.
     const baseRot = (it.det.manual && it.det.quarter != null) ? it.det.quarter : (portrait ? 90 : 0);
     const rot = (baseRot + it.rot) % 360;
     const k = Math.min(1, MAX_OUT / Math.max(w, h));
@@ -464,8 +524,6 @@ async function processItem(it) {
     c.width = swap ? ch : cw; c.height = swap ? cw : ch;
     const g = c.getContext('2d');
     g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
-    // Urutan: pusatkan ke kotak KTP, luruskan sudut miring, lalu putar sesuai orientasi.
-    // Bagian di luar gambar dibiarkan putih supaya rasio tetap sesuai pilihan.
     g.translate(c.width / 2, c.height / 2); g.rotate(rot * Math.PI / 180);
     g.rotate(-ang); g.scale(k, k); g.translate(-(x + w / 2), -(y + h / 2));
     g.imageSmoothingQuality = 'high';
@@ -475,8 +533,8 @@ async function processItem(it) {
     if (!blob) throw new Error('Gagal membuat JPG');
     if (it.url) URL.revokeObjectURL(it.url);
     it.blob = blob; it.url = URL.createObjectURL(blob); it.dim = c.width + '×' + c.height; it.state = 'done';
-    it.wd = null;   // salinan untuk Word/PDF dibuat ulang
-    it.png = null;  // salinan PNG dibuat ulang
+    it.wd = null;
+    it.png = null;
   } finally {
     URL.revokeObjectURL(img._u); img.src = '';
   }
@@ -489,7 +547,7 @@ async function runQueue() {
     it.state = 'busy'; refresh(it);
     try {
       await processItem(it);
-      if (!it.placed) { it.placed = true; placeSlot(it); }   // masuk otomatis ke susunan Word/PDF
+      if (!it.placed) { it.placed = true; placeSlot(it); }
     } catch (e) { it.state = 'error'; it.msg = e.message || 'Gagal memproses'; }
     refresh(it);
     await new Promise(r => setTimeout(r, 0));
@@ -587,12 +645,11 @@ function timestampName() {
 
 function placeSlot(it) {
   if (realCount() >= MAX_PHOTOS) { $('wstat').textContent = 'Susunan penuh (maksimal ' + MAX_PHOTOS + ' foto). Foto lain tetap bisa diunduh lewat Download JPG atau PNG.'; return false; }
-  const hole = slots.indexOf(null);              // isi slot kosong dulu
+  const hole = slots.indexOf(null);
   if (hole >= 0) slots[hole] = it; else slots.push(it);
   return true;
 }
 
-// Tutup slot i dengan menggeser foto sesudahnya, hanya di dalam halaman yang sama
 function collapseAt(i) {
   const start = Math.floor(i / perPage) * perPage;
   const end = Math.min(start + perPage, slots.length);
@@ -603,12 +660,11 @@ function collapseAt(i) {
 function movePhoto(from, to) {
   if (from === null || from === undefined || from === to || !slots[from]) return;
   if (!slots[to]) {
-    // target slot kosong: pindahkan foto ke sana
     slots[to] = slots[from];
-    if (Math.floor(from / perPage) !== Math.floor(to / perPage)) collapseAt(from);   // beda halaman: foto di halaman asal naik
-    else slots[from] = null;                                                         // halaman yang sama: posisi asal jadi kosong
+    if (Math.floor(from / perPage) !== Math.floor(to / perPage)) collapseAt(from);
+    else slots[from] = null;
   } else {
-    const tmp = slots[from]; slots[from] = slots[to]; slots[to] = tmp;               // tukar posisi
+    const tmp = slots[from]; slots[from] = slots[to]; slots[to] = tmp;
   }
 }
 
@@ -644,7 +700,7 @@ function renderLayout() {
     s.addEventListener('drop', ev => { ev.preventDefault(); s.classList.remove('over'); movePhoto(dragIdx, i); dragIdx = null; renderLayout(); });
     s.addEventListener('click', () => {
       if (tapIdx === null) {
-        if (!slots[i]) return;                     // slot kosong tidak bisa jadi asal
+        if (!slots[i]) return;
         tapIdx = i; $('wstat').textContent = 'Foto ' + (i + 1) + ' dipilih. Ketuk foto atau slot lain untuk memindahkan atau menukar posisinya.'; renderLayout(); return;
       }
       const from = tapIdx; tapIdx = null; movePhoto(from, i); $('wstat').textContent = ''; renderLayout();
@@ -667,14 +723,12 @@ function setPerPage(n) {
 $('pp8').onclick = () => setPerPage(8);
 $('pp10').onclick = () => setPerPage(10);
 
-// Salinan 1000 px untuk Word/PDF (lebih ringan dikirim ke server)
 async function prepData(it) {
   if (it.wd) return it.wd;
   const img = await loadImg(it.blob);
   try {
     const nw = img.naturalWidth, nh = img.naturalHeight, c = document.createElement('canvas');
     if (it.det && it.det.pass) {
-      // Foto sudah terpotong: tidak dipotong lagi dan tidak melar. Dimuat utuh ke kotak 9 x 6, sisa ruang putih.
       const W = WORD_SIDE, H = Math.round(W / 1.5), k = Math.min(W / nw, H / nh);
       c.width = W; c.height = H;
       const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, W, H);
@@ -699,12 +753,11 @@ async function prepAll() {
   return out;
 }
 
-/* ===== WORD (dibuat di server) ===== */
-/* Membuat file .docx langsung di browser (port dari generateWord di Code.gs) */
+/* ===== WORD (dibuat langsung di browser dengan JSZip) ===== */
 async function buildDocx(images, perPage) {
   const count = images.length, pages = Math.ceil(count / perPage);
   const MARGIN = calcMarginTwips(count, perPage), COLW = calcColW(MARGIN);
-  const cx = Math.round(9 * 360000), cy = Math.round(6 * 360000);   // 9 x 6 cm dalam EMU
+  const cx = Math.round(9 * 360000), cy = Math.round(6 * 360000);
   const zip = new JSZip(), mimes = [];
   images.forEach((im, i) => {
     if (!im) { mimes.push(null); return; }
@@ -824,7 +877,7 @@ async function makePdf() {
 }
 $('pdfBtn').onclick = makePdf;
 
-// HARUS sama dengan fungsi di Code.gs agar Word & PDF identik.
+/* Ukuran halaman: dipakai bersama oleh Word dan PDF agar identik */
 function calcGapTwips(rows, margin) {
   if (rows <= 1) return 0;
   const wanted = 850, usable = 18709 - 2 * margin, rowH = 3402;
@@ -835,8 +888,7 @@ function calcMarginTwips(count, per) { return (per === 10 && count > 8) ? 360 : 
 function calcColW(margin) { return Math.min(5734, Math.floor((12472 - 2 * margin) / 2)); }
 
 function buildPdf(photos) {
-  // Satuan point (1 cm = 28.3465 pt). Kertas F4 22 x 33 cm, sama dengan file Word.
-  const n = photos.length, PER = perPage, pages = Math.ceil(n / PER);   // n = jumlah slot (termasuk kosong)
+  const n = photos.length, PER = perPage, pages = Math.ceil(n / PER);
   const MARGIN = calcMarginTwips(n, PER), colTw = calcColW(MARGIN);
   const W = 623.62, H = 935.43, PW = 255.12, PH = 170.08, ROWH = 170.1;
   const COLW = colTw / 20, LEFT = (12472 - 2 * colTw) / 40, TOP = MARGIN / 20;
@@ -844,7 +896,6 @@ function buildPdf(photos) {
   const push = x => { const b = typeof x === 'string' ? enc.encode(x) : x; chunks.push(b); pos += b.length; };
   const obj = (id, fn) => { offsets[id] = pos; push(id + ' 0 obj\n'); fn(); push('endobj\n'); };
 
-  // nomor urut gambar hanya untuk slot yang berisi foto
   const seq = []; let nImg = 0;
   for (let i = 0; i < n; i++) { seq[i] = photos[i] ? nImg++ : -1; }
   const imgId = i => 3 + seq[i];
@@ -874,7 +925,7 @@ function buildPdf(photos) {
     const GAP = calcGapTwips(rows, MARGIN) / 20;
     let xo = '', content = '';
     for (let i = start; i < end; i++) {
-      if (!photos[i]) continue;                      // slot kosong dilewati, posisi tetap
+      if (!photos[i]) continue;
       const li = i - start, row = Math.floor(li / 2), col = li % 2;
       const x = LEFT + col * COLW + (COLW - PW) / 2;
       const y = H - (TOP + row * (ROWH + GAP)) - PH;
@@ -902,7 +953,6 @@ function saveBlob(blob, name) {
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const nameFor = (it, fmt) => it.outName.replace(/\.jpg$/i, '.' + fmt);
 
-// Hasil potong disimpan sebagai JPG; PNG dibuat saat diminta
 async function getBlob(it, fmt) {
   if (fmt === 'jpg') return it.blob;
   if (it.png) return it.png;
@@ -972,7 +1022,6 @@ async function addPreCropped(list) {
       const img = await loadImg(f);
       let c;
       try {
-        // Muat utuh ke kotak 9 x 6 tanpa melar; sisa ruang diisi putih. Foto tegak diputar.
         const portrait = img.naturalHeight > img.naturalWidth;
         const sw = portrait ? img.naturalHeight : img.naturalWidth, sh = portrait ? img.naturalWidth : img.naturalHeight;
         const W = WORD_SIDE, H = Math.round(W / 1.5), k = Math.min(W / sw, H / sh);
@@ -999,8 +1048,6 @@ const drop = $('drop');
 drop.onclick = () => $('file').click();
 drop.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('file').click(); } };
 $('file').onchange = e => { addFiles(e.target.files); e.target.value = ''; };
-// Kamera HP: tombol berupa <label for="cam">, jadi browser langsung membuka kamera.
-// Foto hasilnya langsung dipotong otomatis (satu foto = satu KTP).
 $('cam').onchange = e => { addFiles(e.target.files); e.target.value = ''; };
 ['dragenter', 'dragover'].forEach(v => drop.addEventListener(v, e => { e.preventDefault(); drop.classList.add('over'); }));
 ['dragleave', 'drop'].forEach(v => drop.addEventListener(v, e => { e.preventDefault(); drop.classList.remove('over'); }));
@@ -1034,7 +1081,6 @@ async function openEditor(it) {
   let img;
   try { img = await loadImg(it.file); } catch (e) { alert(e.message); return; }
   const base = (it.det.manual || it.det.pass) ? it.det.box : fitBox(it.det.box, s.ratio, s.pad, s.lock);
-  // Arah putar yang sedang berlaku pada hasil sekarang (sama persis dengan yang dipakai processItem)
   const baseQ = (it.det.manual && it.det.quarter != null) ? it.det.quarter : (it.det.box.h > it.det.box.w ? 90 : 0);
   const quarter = (baseQ + it.rot) % 360;
   const deg = Math.round((it.det.ang || 0) * 180 / Math.PI * 2) / 2;
@@ -1044,12 +1090,10 @@ async function openEditor(it) {
   $('ed').hidden = false; drawEd();
 }
 
-const QC = [1, 0, -1, 0], QS = [0, 1, 0, -1];   // cos & sin untuk 0, 90, 180, 270 derajat
-// Ubah pergeseran di layar (arah tampilan) menjadi pergeseran pada foto asli
+const QC = [1, 0, -1, 0], QS = [0, 1, 0, -1];
 const edVis2Img = (dx, dy) => { const q = ed.quarter / 90; return [dx * QC[q] + dy * QS[q], -dx * QS[q] + dy * QC[q]]; };
 
 function drawEd() {
-  // Foto ditampilkan sudah diputar sesuai arah hasil, jadi sisi ATAS KTP selalu berada di atas layar.
   const q = ed.quarter / 90, odd = q % 2 === 1;
   const vw = odd ? ed.H : ed.W, vh = odd ? ed.W : ed.H;
   const cv = $('edCv'), k = Math.min(Math.min(window.innerWidth - 60, 800) / vw, window.innerHeight * 0.5 / vh);
@@ -1066,16 +1110,6 @@ function drawEd() {
   g.beginPath(); g.rect(0, 0, iw, ih); poly(); g.fill('evenodd');
   g.strokeStyle = '#f9ab00'; g.lineWidth = 2; g.beginPath(); poly(); g.stroke();
   g.restore();
-
-  // Garis hijau = sisi yang menjadi BAGIAN ATAS KTP pada hasil akhir
-  const tp = ([x, y]) => { const dx = x - iw / 2, dy = y - ih / 2; return [cv.width / 2 + dx * QC[q] - dy * QS[q], cv.height / 2 + dx * QS[q] + dy * QC[q]]; };
-  const edges = { 0: [0, 1], 90: [3, 0], 180: [2, 3], 270: [1, 2] };
-  const [ea, eb] = edges[ed.quarter], A = tp(P[ea]), B = tp(P[eb]), M = tp([mx, my]);
-  g.strokeStyle = '#17a34a'; g.lineWidth = 5; g.beginPath(); g.moveTo(A[0], A[1]); g.lineTo(B[0], B[1]); g.stroke();
-  const tx = (A[0] + B[0]) / 2, ty = (A[1] + B[1]) / 2, vx = M[0] - tx, vy = M[1] - ty, L = Math.hypot(vx, vy) || 1;
-  g.fillStyle = '#17a34a'; g.font = 'bold 13px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.fillText('ATAS KTP', tx + vx / L * 16, ty + vy / L * 16);
-
 }
 
 function closeEd() {
@@ -1101,7 +1135,6 @@ $('ed').querySelectorAll('[data-nudge]').forEach(b => b.onclick = () => {
 });
 $('edAng').oninput = () => { ed.ang = +$('edAng').value; $('edAv').textContent = ed.ang + '°'; drawEd(); };
 
-// Putar 90°: tukar kotak sekaligus putar arah, sehingga hasil tetap landscape dan tidak melar
 const edTurn = d => { const t = ed.w0; ed.w0 = ed.h0; ed.h0 = t; ed.quarter = (ed.quarter + d) % 360; drawEd(); };
 $('edSwap').onclick = () => edTurn(90);
 $('edRotL').onclick = () => edTurn(270);
@@ -1113,7 +1146,7 @@ window.addEventListener('keydown', e => { if (e.key === 'Escape' && ed.on) close
 $('edSave').onclick = () => {
   const it = ed.it, b = edBox(), angDeg = ed.ang, q = ed.quarter;
   closeEd();
-  it.rot = 0;   // arah putar sudah disimpan pasti di det.quarter
+  it.rot = 0;
   it.det = { box: b, ok: true, manual: true, ang: angDeg * Math.PI / 180, quarter: q };
   it.state = 'wait'; refresh(it); runQueue();
 };
